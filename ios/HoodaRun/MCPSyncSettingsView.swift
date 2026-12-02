@@ -110,6 +110,12 @@ struct MCPSyncSettingsView: View {
                     sourceLabel = Self.describe(MCPSyncSettings.source())
                     message = "Server saved."
                 }
+                // App Store 5.1.1(v): account deletion must be reachable from the
+                // app. The server's account page has "Delete account".
+                if case .http(let base, _) = MCPSyncSettings.source() {
+                    Link("Manage or delete your account",
+                         destination: base.appendingPathComponent("account"))
+                }
             }
         }
         .navigationTitle("Claude plans")

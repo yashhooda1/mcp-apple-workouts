@@ -34,6 +34,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 import time
@@ -176,6 +177,11 @@ class AccountStore:
             if sub and user.get("apple_sub") == sub:
                 return user["id"]
         return None
+
+    def sign_in_methods(self, user_id: str) -> dict:
+        """How this member signs in: {"password": bool, "apple": bool}."""
+        user = self._load()["users"].get(user_id or "") or {}
+        return {"password": bool(user.get("password")), "apple": bool(user.get("apple_sub"))}
 
     def members(self) -> list[dict]:
         return [{"id": u["id"], "email": u["email"], "name": u.get("name"),
@@ -322,6 +328,21 @@ class AccountStore:
             data["users"].pop(uid, None)
             self._save(data)
         return str(self.root / "users" / uid)
+
+    def delete(self, user_id: str) -> None:
+        """A member deleting their own account: the row (and with it their
+        password, Apple id, app token and calendar link) and their whole feed
+        folder — plans, sync status, completed workouts and runner profile.
+        Unlike `remove`, nothing is left behind for the owner to archive."""
+        if user_id == OWNER:
+            raise AccountError("The server owner's account can't be deleted.", 403)
+        folder = self.store_for(user_id).dir   # validates the id before any path use
+        with self._lock:
+            data = self._load()
+            if data["users"].pop(user_id, None) is None:
+                raise AccountError("unknown account", 404)
+            self._save(data)
+        shutil.rmtree(folder, ignore_errors=True)
 
     def _id_for(self, email: str) -> str:
         email = (email or "").strip().lower()

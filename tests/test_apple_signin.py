@@ -20,7 +20,7 @@ from starlette.testclient import TestClient
 
 from apple_workouts_mcp.account_http import AccountRoutes
 from apple_workouts_mcp.accounts import AccountError, AccountStore
-from apple_workouts_mcp.apple_signin import ISSUER, KEYS_URL, TOKEN_URL, AppleSignIn
+from apple_workouts_mcp.apple_signin import ISSUER, KEYS_URL, REVOKE_URL, TOKEN_URL, AppleSignIn
 from apple_workouts_mcp.oauth import OAuthProvider, OAuthRoutes
 
 BASE = "https://run.example.com"
@@ -54,9 +54,17 @@ class FakeApple:
         self.kid = "apple-key-1"
         self.claims = {}          # what the next id_token should say
         self.sign_with = None     # override to forge a token with another key
+        self.revoked = []         # tokens /auth/revoke was called with
+        self.revoke_status = 200
 
     def post(self, url, data):
-        assert url == TOKEN_URL
+        assert url in (TOKEN_URL, REVOKE_URL)
+        if url == REVOKE_URL:
+            secret = jwt.decode(data["client_secret"], self.team_key_public,
+                                algorithms=["ES256"], audience=ISSUER)
+            assert secret["sub"] == CLIENT_ID == data["client_id"]
+            self.revoked.append((data["token"], data["token_type_hint"]))
+            return _Response(self.revoke_status, {})
         secret = jwt.decode(data["client_secret"], self.team_key_public, algorithms=["ES256"],
                             audience=ISSUER)
         assert secret["sub"] == CLIENT_ID == data["client_id"] and secret["iss"] == "TEAM123456"
@@ -69,7 +77,8 @@ class FakeApple:
                   "email_verified": "true", **self.claims}
         token = jwt.encode(claims, self.sign_with or self.signing, algorithm="RS256",
                            headers={"kid": self.kid})
-        return _Response(200, {"id_token": token})
+        return _Response(200, {"id_token": token, "access_token": "apple-access",
+                               "refresh_token": "apple-refresh"})
 
     def get(self, url):
         assert url == KEYS_URL

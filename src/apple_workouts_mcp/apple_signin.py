@@ -31,7 +31,7 @@ import os
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import urlencode
 
@@ -39,6 +39,7 @@ from .accounts import AccountError
 
 AUTH_URL = "https://appleid.apple.com/auth/authorize"
 TOKEN_URL = "https://appleid.apple.com/auth/token"
+REVOKE_URL = "https://appleid.apple.com/auth/revoke"
 KEYS_URL = "https://appleid.apple.com/auth/keys"
 ISSUER = "https://appleid.apple.com"
 STATE_TTL = 600
@@ -51,6 +52,10 @@ class AppleUser:
     sub: str
     email: Optional[str]
     name: str
+    # Apple's tokens from this sign-in. Never stored: used only to revoke
+    # this app's authorization when the person deletes their account.
+    refresh_token: Optional[str] = field(default=None, repr=False)
+    access_token: Optional[str] = field(default=None, repr=False)
 
 
 class AppleSignIn:
@@ -107,7 +112,8 @@ class AppleSignIn:
             raise AccountError("That Apple sign-in expired. Start again.", 400)
         if form.get("error") or not form.get("code"):
             raise AccountError("Apple sign-in was cancelled.", 400)
-        claims = self._verify(self._exchange(form["code"]), pending["nonce"])
+        tokens = self._exchange(form["code"])
+        claims = self._verify(tokens["id_token"], pending["nonce"])
         name = ""
         try:   # Apple sends the name once, on the very first authorization
             n = (json.loads(form.get("user") or "{}").get("name") or {})
@@ -116,7 +122,8 @@ class AppleSignIn:
             pass
         verified = str(claims.get("email_verified", "")).lower() == "true"
         return pending["payload"], AppleUser(
-            sub=claims["sub"], email=claims.get("email") if verified else None, name=name)
+            sub=claims["sub"], email=claims.get("email") if verified else None, name=name,
+            refresh_token=tokens.get("refresh_token"), access_token=tokens.get("access_token"))
 
     def _client_secret(self) -> str:
         now = int(time.time())
@@ -125,14 +132,31 @@ class AppleSignIn:
              "sub": self.client_id},
             self._private_key, algorithm="ES256", headers={"kid": self.key_id})
 
-    def _exchange(self, code: str) -> str:
+    def _exchange(self, code: str) -> dict:
         r = self._client().post(TOKEN_URL, data={
             "client_id": self.client_id, "client_secret": self._client_secret(),
             "code": code, "grant_type": "authorization_code",
             "redirect_uri": self.redirect_uri})
         if r.status_code != 200 or "id_token" not in r.json():
             raise AccountError("Apple didn't accept that sign-in. Start again.", 502)
-        return r.json()["id_token"]
+        return r.json()
+
+    def revoke(self, who: AppleUser) -> bool:
+        """Revoke this app's Sign in with Apple authorization for `who`, using
+        the tokens from the sign-in that confirmed the deletion. Apple then
+        drops HoodaRun from the person's "Apps Using Apple ID" list, and a
+        later sign-in starts fresh. Returns False if Apple didn't confirm."""
+        token, hint = ((who.refresh_token, "refresh_token") if who.refresh_token
+                       else (who.access_token, "access_token"))
+        if not token:
+            return False
+        try:
+            r = self._client().post(REVOKE_URL, data={
+                "client_id": self.client_id, "client_secret": self._client_secret(),
+                "token": token, "token_type_hint": hint})
+        except Exception:   # network trouble must not block deleting the account
+            return False
+        return r.status_code == 200
 
     def _key_for(self, kid: str):
         fetched, keys = self._keys
