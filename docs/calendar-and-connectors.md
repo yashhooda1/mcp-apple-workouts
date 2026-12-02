@@ -11,7 +11,7 @@ Claude / ChatGPT ──OAuth──▶ /mcp ──▶ workouts.json ──▶ Hoo
 | Variable | Needed for | Notes |
 |---|---|---|
 | `MCP_AUTH_TOKEN` | everything remote | Static bearer for HoodaRun, Claude Desktop, OpenAI API |
-| `PUBLIC_BASE_URL` | Claude/ChatGPT connectors | `https://<host>`, no trailing path. Turns OAuth on |
+| `PUBLIC_BASE_URL` | Claude/ChatGPT connectors | `https://<host>`, no trailing path. Turns OAuth on. Prefer a domain you own — see [custom-domain.md](custom-domain.md) |
 | `OAUTH_OWNER_PASSWORD` | connector sign-in | Optional; defaults to `MCP_AUTH_TOKEN` |
 | `SIGNUP_INVITE_CODE` | more than one runner | Optional; opens invite-only sign-up. See [accounts.md](accounts.md) |
 | `OAUTH_ALLOWED_REDIRECT_HOSTS` | locking down clients | Default `claude.ai,claude.com,chatgpt.com,chat.openai.com,localhost,127.0.0.1` |

@@ -175,8 +175,10 @@ Without Strava, pass `current_weekly_miles` to the plan tools.
 ## Remote (claude.ai custom connector)
 
 Deploy with the `Dockerfile` / `railway.toml`, attach a volume at `/data`, set
-`MCP_AUTH_TOKEN` (`openssl rand -hex 32`). The same bearer token gates all three
-routes:
+`MCP_AUTH_TOKEN` (`openssl rand -hex 32`). Put it on a domain you own
+([custom-domain.md](docs/custom-domain.md)); Apple-side setup (CloudKit, Sign in
+with Apple, TestFlight) is in [apple-developer-setup.md](docs/apple-developer-setup.md).
+The same bearer token gates all three routes:
 
 | Route | Who | |
 |---|---|---|
@@ -277,7 +279,8 @@ ID (CloudKit JS). HoodaRun reads those records alongside the MCP feed, schedules
 them with the same code path, and writes `scheduledRev` back so the site shows
 **On Watch**. Web workouts use the identical `hooda.workouts.custom/v1` JSON.
 
-One-time setup in [CloudKit Console](https://icloud.developer.apple.com):
+One-time setup in [CloudKit Console](https://icloud.developer.apple.com)
+(also step 3 of [apple-developer-setup.md](docs/apple-developer-setup.md)):
 
 1. Container `iCloud.ai.yashhooda.HoodaRun` (or change `containerID` in
    `CloudKitPlanStore.swift` and `CK.container` in the site section to match
