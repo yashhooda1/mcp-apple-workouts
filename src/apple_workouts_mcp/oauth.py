@@ -284,6 +284,21 @@ class OAuthProvider:
             self._save(data)
         return out
 
+    def revoke_user(self, user_id: str) -> int:
+        """Drop every code, access and refresh token issued to this person.
+        `verify` already refuses a deleted account's tokens; this also removes
+        them from oauth.json. Returns how many were dropped."""
+        with self._lock:
+            data = self._load()
+            dropped = 0
+            for key in ("codes", "access", "refresh"):
+                keep = {k: v for k, v in data[key].items()
+                        if v.get("user", OWNER) != user_id}
+                dropped += len(data[key]) - len(keep)
+                data[key] = keep
+            self._save(data)
+        return dropped
+
     def verify(self, access_token: str) -> Optional[str]:
         """The id of the person this access token belongs to, or None."""
         rec = self._load()["access"].get(_hash(access_token))

@@ -70,6 +70,24 @@ calendar still arrives by subscription link or through HoodaRun.
 This flow is tested against a stand-in for Apple (`tests/test_apple_signin.py`),
 not against Apple itself. Try it with your own Services ID before relying on it.
 
+## Deleting an account
+
+Members delete their own account from the account page (`/account` ›
+**Delete account…**), which HoodaRun links to from Claude plans › Remote
+server. They type DELETE and confirm who they are:
+
+- **password accounts** enter their password again;
+- **Sign in with Apple accounts** sign in with Apple once more. That proves
+  it's the same Apple ID, and its fresh tokens are used to call Apple's
+  `/auth/revoke`, so HoodaRun leaves the person's "Apps Using Apple ID" list.
+  If Apple doesn't confirm, the account is still deleted and the page says
+  how to remove HoodaRun there by hand.
+
+Deletion removes the account row (sign-in, app token, calendar link), the
+member's whole feed folder (plans, sync status, completed workouts, runner
+profile) and every OAuth code and token issued to them. The owner's account
+can't be deleted this way. This covers App Store guideline 5.1.1(v).
+
 ## Limits worth knowing
 
 - **Strava is the owner's.** One Strava connection per server. Members don't
@@ -83,6 +101,7 @@ not against Apple itself. Try it with your own Services ID before relying on it.
   apple-workouts-accounts list
   apple-workouts-accounts reset-password someone@example.com
   apple-workouts-accounts remove someone@example.com   # leaves their feed folder
+                                                       # (members can self-delete instead)
   ```
   (on Railway: `railway run apple-workouts-accounts list`, or `railway ssh`).
 - **Lockout:** five wrong passwords lock that account's sign-in for 15
