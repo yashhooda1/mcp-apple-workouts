@@ -154,6 +154,6 @@ App Store Connect:
 - [ ] Review notes: a demo account (or invite code) on `mcp.yashhooda.ai`, and
       a line explaining that plans come from the user's own MCP server
 - [ ] Guideline 5.1.1(v): an app that lets people create accounts must let
-      them delete the account themselves. Today only the owner can, with
-      `apple-workouts-accounts remove` (`AccountStore.remove`); a self-serve
-      "Delete account" page on the server is still to be built
+      them delete the account themselves. Covered by the account page's
+      **Delete account** (PR #18, [accounts.md](accounts.md#deleting-an-account)),
+      linked from HoodaRun › Claude plans; check it works on the live server
