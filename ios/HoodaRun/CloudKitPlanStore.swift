@@ -44,9 +44,13 @@ enum CloudKitPlanStore {
     }
 
     /// Upcoming workouts (date >= `day`), with the CKRecord kept for write-back.
+    /// `date` is a String (YYYY-MM-DD): CloudKit sorts Strings but rejects range
+    /// predicates on them ("cannot be queried using filter type
+    /// GREATER_THAN_OR_EQUALS"), so fetch all (needs `recordName` Queryable) and
+    /// drop past days below. Text order is date order for this format.
     static func upcoming(from day: String) async throws -> [(item: MCPFeedWorkout, record: CKRecord)] {
         let query = CKQuery(recordType: recordType,
-                            predicate: NSPredicate(format: "date >= %@", day))
+                            predicate: NSPredicate(value: true))
         query.sortDescriptors = [NSSortDescriptor(key: "date", ascending: true)]
 
         var records: [CKRecord] = []
@@ -61,7 +65,7 @@ enum CloudKitPlanStore {
 
         let decoder = JSONDecoder()
         return records.compactMap { rec in
-            guard let date = rec["date"] as? String,
+            guard let date = rec["date"] as? String, date >= day,
                   let rev = rec["rev"] as? String,
                   let name = rec["name"] as? String,
                   let json = (rec["workoutJSON"] as? String)?.data(using: .utf8),
