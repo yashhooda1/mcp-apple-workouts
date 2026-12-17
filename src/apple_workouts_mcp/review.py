@@ -61,6 +61,8 @@ def planned_miles(workout: dict) -> float:
 def kind_of(w: dict) -> str:
     if w["sport"] == "strength":
         return "strength"
+    if w["sport"] != "running":     # cycling, swimming, elliptical, ...
+        return "cross"
     if is_race(w):
         return "race"
     name = w["name"].lower()
@@ -109,9 +111,8 @@ def review_week(store: FeedStore, week_of: Optional[str] = None,
     free = defaultdict(list)
     for row in done:
         sort = "strength" if row["type"] == "Strength" else \
-            "run" if row["type"] in ("Run", "Walk", "Hike") else None
-        if sort:
-            free[(row["date"], sort)].append(row)
+            "run" if row["type"] in ("Run", "Walk", "Hike") else "other"
+        free[(row["date"], sort)].append(row)
 
     sessions = []
     totals = {"planned_miles": 0.0, "planned_miles_so_far": 0.0, "done_miles": 0.0}
@@ -119,16 +120,17 @@ def review_week(store: FeedStore, week_of: Optional[str] = None,
         kind = kind_of(w)
         miles = round(planned_miles(w["workout"]), 1)
         entry = {"date": w["date"], "name": w["name"], "kind": kind, "id": w["id"]}
-        if kind != "strength":
+        if kind not in ("strength", "cross"):     # planned miles are running miles
             entry["planned_miles"] = miles
             totals["planned_miles"] += miles
             if w["date"] <= today.isoformat():
                 totals["planned_miles_so_far"] += miles
-        pool = free[(w["date"], "strength" if kind == "strength" else "run")]
+        # Cross-training pairs with what HoodaRun reports as other workouts.
+        pool = free[(w["date"], {"strength": "strength", "cross": "other"}.get(kind, "run"))]
         if pool:
             match = min(pool, key=lambda r: abs((r.get("distance_m", 0) / M_PER_MILE) - miles))
             pool.remove(match)
-            entry["status"] = _status(miles if kind != "strength" else 0,
+            entry["status"] = _status(miles if kind not in ("strength", "cross") else 0,
                                       w["workout"].get("estimated_seconds", 0), match)
             entry["actual"] = completed.view(match)
         elif w["date"] > today.isoformat():
@@ -308,7 +310,7 @@ def adjust(store: FeedStore, action: str, start_date: Optional[str] = None,
 
     needle = (plan or "").strip().lower()
     window = [w for w in store.between(start.isoformat(), end.isoformat())
-              if w["sport"] != "strength" and not is_race(w)
+              if w["sport"] == "running" and not is_race(w)
               and (not needle or needle in (w.get("plan") or "").lower())]
     changed, skipped = [], []
     for w in window:
@@ -345,7 +347,8 @@ def adjust(store: FeedStore, action: str, start_date: Optional[str] = None,
                               + sum(planned_miles(w["workout"]) for w in skipped), 1),
         "miles_after": round(sum(planned_miles(w["workout"]) for w in changed)
                              + sum(planned_miles(w["workout"]) for w in skipped), 1),
-        "note": "Strength sessions and race day are never changed. Publishing the plan "
+        "note": "Only runs change: strength, cross-training and race day never do. "
+                "Publishing the plan "
                 "again restores the generated sessions.",
     }
     if not dry_run and changed:

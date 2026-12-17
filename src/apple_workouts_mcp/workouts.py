@@ -16,9 +16,15 @@ A "spec" is what an LLM (or YAML/JSON) provides:
         ],
     )
 
-Durations:  "15:00"/"90s" = time, "1mi"/"1.5mi"/"400m"/"1km" = distance,
+Durations:  "15:00"/"90s" = time, "1mi"/"1.5mi"/"400m"/"1km"/"100yd" = distance,
             "open" = no goal (ends when you press the lap button).
-Targets:    None/"none", "hr:2"/"z2" = HR zone, "pace:6:35-6:55" = pace window.
+Targets:    None/"none", "hr:2"/"z2" = HR zone, "pace:6:35-6:55" = pace window
+            (running, walking, hiking), "speed:17-19" = mph window (cycling).
+
+Activities match what HoodaRun schedules and the yashhooda.ai builder makes:
+running (default), walking, hiking, cycling, swimming, elliptical,
+cross_training, stair_climbing and rowing. Strength has its own spec
+(`strength.py`).
 """
 from __future__ import annotations
 
@@ -30,6 +36,26 @@ M_PER_MILE = 1609.34
 M_PER_KM = 1000.0
 
 STEP_KINDS = ("warmup", "run", "interval", "recovery", "cooldown", "rest")
+M_PER_YARD = 0.9144
+MPH = 0.44704
+
+# activity -> locations it allows, the first being the default. Names are the
+# snake_case HKWorkoutActivityType names HoodaRun maps (MCPPlanSync.activity).
+# Swims use pool | open_water; apple.py turns that into WorkoutKit's
+# indoor | outdoor plus `swimming_location`, as the yashhooda.ai builder does.
+ACTIVITIES = {
+    "running": ("outdoor", "indoor"),
+    "walking": ("outdoor", "indoor"),
+    "hiking": ("outdoor",),
+    "cycling": ("outdoor", "indoor"),
+    "swimming": ("pool", "open_water"),
+    "elliptical": ("indoor",),
+    "cross_training": ("indoor", "outdoor"),
+    "stair_climbing": ("indoor",),
+    "rowing": ("indoor",),
+}
+PACE_ACTIVITIES = ("running", "walking", "hiking")
+SPEED_ACTIVITIES = ("cycling",)
 
 
 # --------------------------------------------------------------------------- #
@@ -50,6 +76,8 @@ def parse_duration(text: str):
         return "distance", float(t[:-2]) * M_PER_MILE
     if t.endswith("km"):
         return "distance", float(t[:-2]) * M_PER_KM
+    if t.endswith("yd"):
+        return "distance", float(t[:-2]) * M_PER_YARD
     if t.endswith("m"):
         return "distance", float(t[:-1])
     if t.endswith("s"):
@@ -82,6 +110,14 @@ def parse_target(text: Optional[str]) -> Optional[dict]:
         speeds = sorted([pace_to_mps(lo_s), pace_to_mps(hi_s)])
         return {"type": "speed", "min_mps": round(speeds[0], 3),
                 "max_mps": round(speeds[1], 3)}
+    if t.startswith("speed:"):
+        # Bike speed window in mph, as the yashhooda.ai builder takes it: "17-19".
+        lo_s, hi_s = t.split(":", 1)[1].split("-")
+        speeds = sorted([float(lo_s), float(hi_s)])
+        if speeds[0] <= 0 or speeds[0] == speeds[1]:
+            raise ValueError(f"Speed window looks like speed:17-19 (mph), got {text!r}")
+        return {"type": "speed", "min_mps": round(speeds[0] * MPH, 3),
+                "max_mps": round(speeds[1] * MPH, 3)}
     raise ValueError(f"Unrecognised target: {text!r}")
 
 
@@ -91,10 +127,12 @@ def parse_target(text: Optional[str]) -> Optional[dict]:
 class StepSpec(BaseModel):
     kind: str = Field(description="warmup | run | recovery | cooldown | rest")
     duration: str = Field(
-        description="'15:00'/'90s' for time, '1mi'/'400m'/'1km' for distance, 'open'"
+        description="'15:00'/'90s' for time, '1mi'/'400m'/'1km'/'100yd' for distance, 'open'"
     )
     target: Optional[str] = Field(
-        default=None, description="'hr:2', 'pace:6:35-6:55', or null"
+        default=None,
+        description="'hr:2', 'pace:6:35-6:55' (run, walk, hike), 'speed:17-19' mph (cycling), "
+                    "or null",
     )
     label: Optional[str] = Field(
         default=None, description="optional name shown on the Watch for this step"
@@ -111,15 +149,35 @@ class WorkoutSpec(BaseModel):
     steps: List[Union[StepSpec, RepeatSpec]]
     description: Optional[str] = None
     estimated_minutes: Optional[int] = None
-    location: str = Field(default="outdoor", description="outdoor | indoor (treadmill)")
+    activity: str = Field(
+        default="running",
+        description="running | walking | hiking | cycling | swimming | elliptical | "
+                    "cross_training | stair_climbing | rowing",
+    )
+    location: Optional[str] = Field(
+        default=None,
+        description="outdoor | indoor (treadmill, trainer); pool | open_water for swimming. "
+                    "Leave out for the activity's usual place (outdoor, or indoor for "
+                    "elliptical, stair_climbing and rowing; pool for swimming).",
+    )
+
+
+def location_of(spec: WorkoutSpec) -> str:
+    """The spec's location, or its activity's usual one."""
+    return spec.location or ACTIVITIES.get(spec.activity, ("outdoor",))[0]
 
 
 def validate_workout(spec: WorkoutSpec) -> None:
     """Fail fast on anything the Watch can't run."""
     if not spec.steps:
         raise ValueError(f"{spec.name}: a workout needs at least one step")
-    if spec.location not in ("outdoor", "indoor"):
-        raise ValueError(f"{spec.name}: location must be 'outdoor' or 'indoor'")
+    if spec.activity not in ACTIVITIES:
+        raise ValueError(f"{spec.name}: activity must be one of {', '.join(ACTIVITIES)} "
+                         "(strength has its own spec)")
+    places = ACTIVITIES[spec.activity]
+    if location_of(spec) not in places:
+        raise ValueError(f"{spec.name}: location for {spec.activity} must be "
+                         + " or ".join(repr(p) for p in places))
     for item in spec.steps:
         children = item.steps if isinstance(item, RepeatSpec) else [item]
         if isinstance(item, RepeatSpec) and item.repeat < 1:
@@ -128,6 +186,13 @@ def validate_workout(spec: WorkoutSpec) -> None:
             if s.kind.lower() not in STEP_KINDS:
                 raise ValueError(f"{spec.name}: unknown step kind {s.kind!r}")
             parse_duration(s.duration)
+            target = (s.target or "").strip().lower()
+            if target.startswith("pace:") and spec.activity not in PACE_ACTIVITIES:
+                raise ValueError(f"{spec.name}: pace targets are for running, walking and "
+                                 f"hiking; use hr:N for {spec.activity}")
+            if target.startswith("speed:") and spec.activity not in SPEED_ACTIVITIES:
+                raise ValueError(f"{spec.name}: speed targets are for cycling; use pace: "
+                                 "or hr:N")
             parse_target(s.target)
 
 

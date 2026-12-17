@@ -37,6 +37,19 @@ def test_untimed_strength_is_all_day_with_exercise_names():
     assert "Single Leg Hip Raise" in describe(item)
 
 
+def test_swims_read_in_yards_and_rides_in_mph():
+    from apple_workouts_mcp.workouts import RepeatSpec, StepSpec, WorkoutSpec
+    swim = feed_item("2026-11-13", WorkoutSpec(name="Pool 10x100yd", activity="swimming", steps=[
+        RepeatSpec(repeat=10, steps=[StepSpec(kind="run", duration="100yd"),
+                                     StepSpec(kind="rest", duration="20s")])]))
+    ride = feed_item("2026-11-14", WorkoutSpec(name="Bike tempo", activity="cycling", steps=[
+        StepSpec(kind="run", duration="8:00", target="speed:17-19")]), "06:00")
+    flat = _unfold(build_calendar([swim, ride]))
+    assert "SUMMARY:🏊 Pool 10x100yd" in flat and "100 yd" in flat
+    assert "CATEGORIES:swimming" in flat and "CATEGORIES:cycling" in flat
+    assert "17.0–19.0 mph" in flat
+
+
 def test_since_drops_old_items_and_text_is_escaped():
     old = feed_item("2026-01-01", easy("Old, run; x", 3))
     new = feed_item("2026-12-01", easy("New, run; x", 3))

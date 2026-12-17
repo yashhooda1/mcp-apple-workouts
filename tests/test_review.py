@@ -200,3 +200,20 @@ def test_republishing_restores_and_a_move_survives_an_adjustment(store):
     again = next(w for w in store.load()["workouts"] if w["id"] == target["id"])
     assert "adjusted" not in again and again["name"] == target["name"]
     assert again["date"] == "2026-11-28"                       # the move is still kept
+
+
+def test_cross_training_is_not_running_miles(tmp_path):
+    from apple_workouts_mcp.plans import TrainingPlan
+    from apple_workouts_mcp.workouts import StepSpec, WorkoutSpec, easy
+
+    s = FeedStore(tmp_path)
+    ride = WorkoutSpec(name="Elliptical 40 min", activity="elliptical",
+                       steps=[StepSpec(kind="run", duration="40:00", target="hr:2")])
+    push_plan(s, TrainingPlan(name="Mixed", items=[(MON.isoformat(), easy("Easy 5mi", 5)),
+                                                   (MON.isoformat(), ride)]))
+    w = {x["name"]: x for x in s.between(MON.isoformat(), MON.isoformat())}
+    assert w["Elliptical 40 min"]["sport"] == "elliptical"
+    assert review.kind_of(w["Elliptical 40 min"]) == "cross"
+    out = review.adjust(s, "scale", start_date=MON.isoformat(), days=1, factor=0.8,
+                        today=MON)
+    assert [c["was"] for c in out["changed"]] == ["Easy 5mi"]

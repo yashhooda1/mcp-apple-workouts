@@ -295,12 +295,16 @@ def _publish_one(spec, schedule_date: str, time: Optional[str]) -> dict:
 @mcp.tool()
 def create_workout(spec: WorkoutSpec, schedule_date: str,
                    time: Optional[str] = None) -> dict:
-    """Create a structured running workout and schedule it for a date.
+    """Create a structured workout and schedule it for a date.
 
     schedule_date is 'YYYY-MM-DD'; time is optional 24h 'HH:MM'. The same name on
-    the same date overwrites instead of duplicating. Targets: 'hr:2' (HR zone)
-    or 'pace:6:35-6:55' (min/mi window); durations '15:00', '1mi', '400m', 'open'.
-    Set spec.location='indoor' for treadmill sessions.
+    the same date overwrites instead of duplicating. Targets: 'hr:2' (HR zone),
+    'pace:6:35-6:55' (min/mi window, running/walking/hiking) or 'speed:17-19'
+    (mph window, cycling); durations '15:00', '1mi', '400m', '100yd', 'open'.
+    spec.activity defaults to 'running'; HoodaRun also schedules walking, hiking,
+    cycling, swimming (location 'pool' or 'open_water'), elliptical,
+    cross_training, stair_climbing and rowing. Set spec.location='indoor' for
+    treadmill runs and trainer rides. Use create_strength_workout for strength.
     """
     return _publish_one(spec, schedule_date, time)
 

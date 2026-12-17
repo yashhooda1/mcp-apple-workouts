@@ -105,3 +105,58 @@ def test_parse_spec_dispatches_on_exercises():
         {"category": "PLANK", "hold": "45s"}]}), StrengthSpec)
     assert isinstance(parse_spec({"name": "r", "steps": [
         {"kind": "run", "duration": "3mi"}]}), WorkoutSpec)
+
+
+# ------------------------------------------------- activities HoodaRun schedules
+def test_running_output_is_unchanged_by_the_activity_field():
+    w = compile_workout(_threshold())
+    assert w["activity"] == "running" and w["location"] == "outdoor"
+    assert "swimming_location" not in w     # same JSON, same rev, no reschedule
+
+
+def test_pool_swim_matches_the_yashhooda_builder():
+    w = compile_workout(WorkoutSpec(name="Pool swim 10x100yd", activity="swimming", steps=[
+        StepSpec(kind="warmup", duration="200yd"),
+        RepeatSpec(repeat=10, steps=[StepSpec(kind="run", duration="100yd"),
+                                     StepSpec(kind="rest", duration="20s")]),
+        StepSpec(kind="cooldown", duration="200yd"),
+    ]))
+    assert w["activity"] == "swimming"
+    assert w["location"] == "indoor" and w["swimming_location"] == "pool"
+    assert w["blocks"][0]["steps"][0]["step"]["goal"] == {"type": "distance", "meters": 91.44}
+
+
+def test_open_water_swim_is_outdoor():
+    w = compile_workout(WorkoutSpec(name="Open water 30 min", activity="swimming",
+                                    location="open_water",
+                                    steps=[StepSpec(kind="run", duration="30:00", target="hr:2")]))
+    assert w["location"] == "outdoor" and w["swimming_location"] == "open_water"
+
+
+def test_indoor_only_activities_default_indoor():
+    for activity in ("elliptical", "stair_climbing", "rowing"):
+        w = compile_workout(WorkoutSpec(name=activity, activity=activity,
+                                        steps=[StepSpec(kind="run", duration="20:00")]))
+        assert w["activity"] == activity and w["location"] == "indoor"
+
+
+def test_bike_speed_window_in_mph():
+    w = compile_workout(WorkoutSpec(name="Bike tempo", activity="cycling", location="indoor",
+                                    steps=[StepSpec(kind="run", duration="8:00",
+                                                    target="speed:17-19")]))
+    alert = w["blocks"][0]["steps"][0]["step"]["alert"]
+    assert alert == {"type": "speed", "min_mps": 7.6, "max_mps": 8.494}
+    assert w["location"] == "indoor"
+
+
+@pytest.mark.parametrize("spec, message", [
+    (dict(activity="yoga"), "activity must be"),
+    (dict(activity="elliptical", location="outdoor"), "location for elliptical"),
+    (dict(activity="rowing", target="pace:2:00-2:10"), "pace targets"),
+    (dict(activity="running", target="speed:17-19"), "speed targets"),
+])
+def test_activity_rules(spec, message):
+    target = spec.pop("target", None)
+    with pytest.raises(ValueError, match=message):
+        compile_workout(WorkoutSpec(name="x", steps=[StepSpec(kind="run", duration="10:00",
+                                                              target=target)], **spec))
