@@ -308,8 +308,9 @@ schedule cap. See [platform details](docs/openai-chatgpt.md#apple-watch-compatib
 
 ## HoodaRun integration
 
-Add the three files in `ios/HoodaRun/` to the HoodaRun target (iOS 18+ /
-watchOS 11+, WorkoutKit, CloudKit):
+Add the files in `ios/HoodaRun/` to the HoodaRun target (iOS 18+ /
+watchOS 11+, WorkoutKit, CloudKit). They mirror `HoodaRun/MCP/` in the
+HoodaRun repo; the main ones:
 
 - `MCPPlanSync.swift` — feed models, JSON → `CustomWorkout`, the sync actor
 - `CloudKitPlanStore.swift` — reads/marks workouts saved from yashhooda.ai
@@ -325,7 +326,7 @@ NavigationLink("Claude plans") { MCPSyncSettingsView() }
 @Environment(\.scenePhase) private var scenePhase
 // ...on the root WindowGroup content:
 .onChange(of: scenePhase) { _, phase in
-    if phase == .active { Task { try? await MCPPlanSync.shared.sync() } }
+    if phase == .active { Task { await MCPPlanSync.shared.syncAndRecord() } }
 }
 ```
 

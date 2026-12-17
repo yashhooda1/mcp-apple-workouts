@@ -29,7 +29,9 @@ struct MCPSyncSettingsView: View {
                     if syncing { ProgressView() } else { Text("Sync now") }
                 }
                 .disabled(syncing || (MCPSyncSettings.source() == nil && !useCloudKit))
-                if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                if let message = message ?? MCPSyncSettings.lastResult {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
             } footer: {
                 Text("Plans built with Claude land in Workouts on your Apple Watch. "
                      + "HoodaRun also syncs whenever it opens.")
@@ -38,10 +40,13 @@ struct MCPSyncSettingsView: View {
             Section {
                 Toggle("Workouts from yashhooda.ai", isOn: $useCloudKit)
                     .onChange(of: useCloudKit) { _, on in CloudKitPlanStore.isEnabled = on }
+                    .disabled(!CloudKitPlanStore.available)
             } header: {
                 Text("iCloud")
             } footer: {
-                Text("Workouts you build at yashhooda.ai while signed in with this Apple ID.")
+                Text(CloudKitPlanStore.available
+                     ? "Workouts you build at yashhooda.ai while signed in with this Apple ID."
+                     : "Not available in this build yet.")
             }
 
             Section {
@@ -138,15 +143,8 @@ struct MCPSyncSettingsView: View {
     private func runSync() async {
         syncing = true
         defer { syncing = false }
-        do {
-            let r = try await MCPPlanSync.shared.sync()
-            var parts = ["\(r.scheduled) scheduled", "\(r.removed) removed"]
-            if r.pending > 0 { parts.append("\(r.pending) waiting for a free slot") }
-            if !r.errors.isEmpty { parts.append("\(r.errors.count) failed: \(r.errors[0])") }
-            message = parts.joined(separator: " · ")
-        } catch {
-            message = error.localizedDescription
-        }
+        await MCPPlanSync.shared.syncAndRecord()
+        message = MCPSyncSettings.lastResult
     }
 
     private static func describe(_ s: MCPFeedSource?) -> String {

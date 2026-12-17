@@ -47,6 +47,7 @@ struct MCPCustomWorkout: Codable {
     let activity: String
     let fallback_activity: String?
     let location: String
+    let swimming_location: String?   // pool | open_water, swims only
     let display_name: String
     let warmup: MCPStep?
     let blocks: [MCPBlock]
@@ -147,6 +148,42 @@ enum MCPWorkoutBuilder {
         WorkoutStep(goal: goal(s.goal), alert: alert(s.alert), displayName: s.display_name)
     }
 
+    /// A step the Watch can run for this activity: a goal it can't track (say,
+    /// distance on a rowing machine) becomes open and an alert it can't give is
+    /// dropped. The step's name still carries the target, so nothing is lost.
+    static func step(_ s: MCPStep, activity: HKWorkoutActivityType,
+                     location: HKWorkoutSessionLocationType) -> WorkoutStep {
+        var g = goal(s.goal)
+        var name = s.display_name
+        if !CustomWorkout.supportsGoal(g, activity: activity, location: location) {
+            g = .open
+            name = name ?? targetName(s.goal)
+        }
+        var a = alert(s.alert)
+        if let current = a, !CustomWorkout.supportsAlert(current, activity: activity, location: location) {
+            a = nil
+        }
+        return WorkoutStep(goal: g, alert: a, displayName: name)
+    }
+
+    /// "500 m", "100 yd" or "5:00", for a step whose goal the Watch can't track.
+    static func targetName(_ g: MCPGoal) -> String? {
+        switch g.type {
+        case "distance":
+            guard let m = g.meters, m > 0 else { return nil }
+            let yd = m / 0.9144
+            if abs(yd - yd.rounded()) < 0.01, Int(yd.rounded()) % 25 == 0 { return "\(Int(yd.rounded())) yd" }
+            if m >= 1000, m.truncatingRemainder(dividingBy: 1000) == 0 { return "\(Int(m / 1000)) km" }
+            return "\(Int(m.rounded())) m"
+        case "time":
+            guard let s = g.seconds, s > 0 else { return nil }
+            let t = Int(s.rounded())
+            return String(format: "%d:%02d", t / 60, t % 60)
+        default:
+            return nil
+        }
+    }
+
     static func activity(_ name: String) -> HKWorkoutActivityType? {
         switch name {
         case "running": return .running
@@ -155,6 +192,11 @@ enum MCPWorkoutBuilder {
         case "walking": return .walking
         case "hiking": return .hiking
         case "cycling": return .cycling
+        case "swimming": return .swimming
+        case "elliptical": return .elliptical
+        case "cross_training": return .crossTraining
+        case "stair_climbing": return .stairClimbing
+        case "rowing": return .rowing
         default: return nil
         }
     }
@@ -163,27 +205,39 @@ enum MCPWorkoutBuilder {
         name == "indoor" ? .indoor : .outdoor
     }
 
+    /// Pool swims are indoor and open-water swims outdoor, whatever `location` says.
+    static func location(_ w: MCPCustomWorkout) -> HKWorkoutSessionLocationType {
+        switch w.swimming_location {
+        case "pool": return .indoor
+        case "open_water": return .outdoor
+        default: return location(w.location)
+        }
+    }
+
     static func customWorkout(_ w: MCPCustomWorkout) throws -> CustomWorkout {
         let candidates = [w.activity, w.fallback_activity].compactMap { $0 }
         guard let activity = candidates.compactMap(activity).first(where: {
             CustomWorkout.supportsActivity($0)
         }) else {
-            throw MCPSyncError.unsupported("\(w.display_name): no supported activity in \(candidates)")
+            throw MCPSyncError.unsupported("\(w.display_name): this iPhone can't put "
+                + "\(candidates.joined(separator: " or ")) workouts on the Watch")
         }
+        let loc = location(w)
+        let make = { (s: MCPStep) in step(s, activity: activity, location: loc) }
         let blocks = w.blocks.map { b in
             IntervalBlock(
                 steps: b.steps.map { IntervalStep($0.purpose == "recovery" ? .recovery : .work,
-                                                  step: step($0.step)) },
+                                                  step: make($0.step)) },
                 iterations: max(1, b.iterations)
             )
         }
         return CustomWorkout(
             activity: activity,
-            location: location(w.location),
+            location: loc,
             displayName: w.display_name,
-            warmup: w.warmup.map(step),
+            warmup: w.warmup.map(make),
             blocks: blocks,
-            cooldown: w.cooldown.map(step)
+            cooldown: w.cooldown.map(make)
         )
     }
 
@@ -292,6 +346,7 @@ enum MCPSyncSettings {
     private static let bookmarkKey = "mcp.feed.folderBookmark"
     private static let urlKey = "mcp.feed.httpURL"
     private static let ownedKey = "mcp.feed.owned"      // [id: rev] scheduled by this sync
+    private static let lastResultKey = "mcp.sync.lastResult"
     static let tokenAccount = "mcp.feed.token"
 
     static func saveFolder(_ url: URL) throws {
@@ -328,6 +383,13 @@ enum MCPSyncSettings {
     static var owned: [String: String] {
         get { UserDefaults.standard.dictionary(forKey: ownedKey) as? [String: String] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: ownedKey) }
+    }
+
+    /// One line on the last sync, including the quiet ones at launch, so a
+    /// workout that didn't arrive says why in settings.
+    static var lastResult: String? {
+        get { UserDefaults.standard.string(forKey: lastResultKey) }
+        set { UserDefaults.standard.set(newValue, forKey: lastResultKey) }
     }
 }
 
@@ -395,6 +457,31 @@ actor MCPPlanSync {
 
     private var running = false
 
+    /// `sync()` that also keeps a one-line summary for settings. App launch and
+    /// foregrounding use this, so their errors aren't lost.
+    @discardableResult
+    func syncAndRecord() async -> Outcome? {
+        do {
+            let r = try await sync()
+            MCPSyncSettings.lastResult = Self.describe(r)
+            return r
+        } catch {
+            MCPSyncSettings.lastResult = Self.stamp(error.localizedDescription)
+            return nil
+        }
+    }
+
+    static func describe(_ r: Outcome) -> String {
+        var parts = ["\(r.scheduled) scheduled", "\(r.removed) removed"]
+        if r.pending > 0 { parts.append("\(r.pending) waiting for a free slot") }
+        if !r.errors.isEmpty { parts.append("\(r.errors.count) failed: \(r.errors[0])") }
+        return stamp(parts.joined(separator: " · "))
+    }
+
+    private static func stamp(_ s: String) -> String {
+        "\(Date().formatted(date: .abbreviated, time: .shortened)): \(s)"
+    }
+
     /// Safe to call often (app launch, scenePhase .active, a "Sync now" button).
     @discardableResult
     func sync() async throws -> Outcome {
@@ -424,9 +511,19 @@ actor MCPPlanSync {
             incoming += feed.workouts
         }
         var cloudPairs: [(item: MCPFeedWorkout, record: CKRecord)] = []
-        if useCloudKit, await CloudKitPlanStore.accountAvailable() {
-            cloudPairs = try await CloudKitPlanStore.upcoming(from: today)
-            incoming += cloudPairs.map { $0.item }
+        var cloudProblems: [MCPSyncStatus.Failure] = []
+        if useCloudKit {
+            if await CloudKitPlanStore.accountAvailable() {
+                let fetched = try await CloudKitPlanStore.fetchUpcoming(from: today)
+                cloudPairs = fetched.pairs
+                incoming += cloudPairs.map { $0.item }
+                cloudProblems += fetched.skipped.map {
+                    .init(id: "icloud", message: "\($0): HoodaRun couldn't read this workout")
+                }
+            } else if source == nil {
+                cloudProblems.append(.init(id: "icloud", message:
+                    "Sign in to iCloud on this iPhone with the Apple ID you use at yashhooda.ai."))
+            }
         }
 
         let upcoming = incoming.filter { $0.date >= today }
@@ -434,7 +531,7 @@ actor MCPPlanSync {
         let wanted = Dictionary(upcoming.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
         var owned = MCPSyncSettings.owned
-        var errors: [MCPSyncStatus.Failure] = []
+        var errors: [MCPSyncStatus.Failure] = cloudProblems
         var removed = 0
 
         // 1. Remove what we scheduled that left the feed, changed, or is now past.
