@@ -88,7 +88,7 @@ private enum HoodaRunSiriClient {
 struct HoodaRunNextWorkoutIntent: AppIntent {
     static var title: LocalizedStringResource = "Next HoodaRun Workout"
     static var description = IntentDescription(
-        "Read the next planned workout from your iPhone's HoodaRun feed or iCloud."
+        "Read the next planned workout from your HoodaRun feed or iCloud."
     )
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -100,7 +100,7 @@ struct HoodaRunNextWorkoutIntent: AppIntent {
 struct HoodaRunSyncWatchIntent: AppIntent {
     static var title: LocalizedStringResource = "Sync HoodaRun to Apple Watch"
     static var description = IntentDescription(
-        "Ask the iPhone companion to schedule your published workouts with WorkoutKit."
+        "Schedule your published workouts to your watch with WorkoutKit."
     )
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -114,7 +114,7 @@ struct HoodaRunSyncWatchIntent: AppIntent {
 struct HoodaRunAddEasyRunIntent: AppIntent {
     static var title: LocalizedStringResource = "Add HoodaRun Easy Run"
     static var description = IntentDescription(
-        "Preview and confirm an easy run in the HoodaRun feed for Apple Watch."
+        "Preview and confirm an easy run in the HoodaRun feed for your watch."
     )
 
     @Parameter(title: "Distance in miles")
