@@ -24,6 +24,12 @@ from typing import Iterable, Optional
 
 PRODID = "-//Yash Hooda//apple-workouts-mcp//EN"
 _METERS_PER_MILE = 1609.344
+_METERS_PER_YARD = 0.9144
+_MPH = 0.44704
+# sport -> event emoji; anything not listed gets the runner.
+_EMOJI = {"strength": "🏋️", "cycling": "🚴", "swimming": "🏊", "rowing": "🚣",
+          "walking": "🚶", "hiking": "🥾", "elliptical": "🏃", "cross_training": "🤸",
+          "stair_climbing": "🧗"}
 
 
 def _escape(text: str) -> str:
@@ -60,13 +66,16 @@ def _pace(mps: float) -> str:
     return f"{secs // 60}:{secs % 60:02d}"
 
 
-def _goal(goal: dict) -> str:
+def _goal(goal: dict, activity: str = "running") -> str:
     kind = goal.get("type")
     if kind == "time":
         s = round(goal.get("seconds") or 0)
         return f"{s // 60}:{s % 60:02d}" if s % 60 else f"{s // 60} min"
     if kind == "distance":
         m = goal.get("meters") or 0
+        yards = m / _METERS_PER_YARD
+        if activity == "swimming" and abs(m - round(m)) > 0.05 and abs(yards - round(yards)) < 0.05:
+            return f"{round(yards):d} yd"
         miles = m / _METERS_PER_MILE
         if abs(miles - round(miles, 2)) < 0.005 and miles >= 0.25:
             return f"{round(miles, 2):g} mi"
@@ -74,33 +83,38 @@ def _goal(goal: dict) -> str:
     return "open"
 
 
-def _alert(alert: Optional[dict]) -> str:
+def _alert(alert: Optional[dict], activity: str = "running") -> str:
     if not alert:
         return ""
     if alert.get("type") == "hr_zone":
         return f" @ HR zone {alert.get('zone')}"
+    if alert.get("type") == "speed" and activity == "cycling" \
+            and alert.get("min_mps") and alert.get("max_mps"):
+        return f" @ {alert['min_mps'] / _MPH:.1f}–{alert['max_mps'] / _MPH:.1f} mph"
     if alert.get("type") == "speed" and alert.get("min_mps") and alert.get("max_mps"):
         # Faster speed = lower pace, so max speed gives the quick end of the band.
         return f" @ {_pace(alert['max_mps'])}–{_pace(alert['min_mps'])}/mi"
     return ""
 
 
-def _step(label: str, step: dict) -> str:
+def _step(label: str, step: dict, activity: str = "running") -> str:
     if step.get("display_name"):
         return f"{label}: {step['display_name']}"
-    return f"{label}: {_goal(step.get('goal') or {})}{_alert(step.get('alert'))}"
+    return (f"{label}: {_goal(step.get('goal') or {}, activity)}"
+            f"{_alert(step.get('alert'), activity)}")
 
 
 def describe(item: dict) -> str:
     """Plain-text step list for the event notes."""
     w = item.get("workout") or {}
+    act = w.get("activity") or "running"
     lines = []
     if item.get("plan"):
         lines.append(f"Plan: {item['plan']}")
     if item.get("description"):
         lines.append(item["description"])
     if w.get("warmup"):
-        lines.append(_step("Warm-up", w["warmup"]))
+        lines.append(_step("Warm-up", w["warmup"], act))
     for block in w.get("blocks") or []:
         reps = block.get("iterations") or 1
         steps = block.get("steps") or []
@@ -108,9 +122,9 @@ def describe(item: dict) -> str:
             lines.append(f"{reps}×")
         for s in steps:
             label = "Work" if s.get("purpose") == "work" else "Recover"
-            lines.append(("  " if reps > 1 else "") + _step(label, s.get("step") or {}))
+            lines.append(("  " if reps > 1 else "") + _step(label, s.get("step") or {}, act))
     if w.get("cooldown"):
-        lines.append(_step("Cool-down", w["cooldown"]))
+        lines.append(_step("Cool-down", w["cooldown"], act))
     lines.append("Scheduled on Apple Watch by HoodaRun.")
     return "\n".join(lines)
 
@@ -131,7 +145,7 @@ def _event(item: dict) -> list[str]:
         lines += [f"DTSTART;VALUE=DATE:{d:%Y%m%d}",
                   f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}",
                   "TRANSP:TRANSPARENT"]
-    emoji = "🏋️" if item.get("sport") == "strength" else "🏃"
+    emoji = _EMOJI.get(item.get("sport") or "running", "🏃")
     lines += [f"SUMMARY:{_escape(f'{emoji} ' + item['name'])}",
               f"DESCRIPTION:{_escape(describe(item))}",
               f"CATEGORIES:{_escape(item.get('sport') or 'running')}",

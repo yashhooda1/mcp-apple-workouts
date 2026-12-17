@@ -11,6 +11,7 @@ The emitted shape mirrors WorkoutKit's types directly:
     {
       "activity": "running",                 # HKWorkoutActivityType
       "location": "outdoor",                 # HKWorkoutSessionLocationType
+      "swimming_location": "pool",           # swims only: pool | open_water
       "display_name": "4x1mi threshold",
       "warmup":   <Step> | null,             # CustomWorkout.warmup
       "blocks":   [                          # [IntervalBlock]
@@ -29,6 +30,11 @@ The emitted shape mirrors WorkoutKit's types directly:
     Alert = {"type": "hr_zone", "zone": 2}                       # HeartRateZoneAlert
           | {"type": "speed", "min_mps": 3.89, "max_mps": 4.07}  # SpeedRangeAlert
 
+Activities are the ones HoodaRun maps (running, walking, hiking, cycling,
+swimming, elliptical, cross_training, stair_climbing, rowing, and strength
+below). Swims carry `swimming_location`, and their `location` is indoor for a
+pool and outdoor for open water, the same as the yashhooda.ai builder emits.
+
 WorkoutKit only allows a single warmup and a single cooldown step around the
 blocks, so a leading `warmup` and a trailing `cooldown` lift out of the step
 list; everything between becomes blocks, with consecutive plain steps sharing a
@@ -45,6 +51,7 @@ from .workouts import (
     RepeatSpec,
     StepSpec,
     WorkoutSpec,
+    location_of,
     parse_duration,
     parse_target,
     validate_workout,
@@ -113,16 +120,21 @@ def compile_workout(spec: WorkoutSpec) -> dict:
     if run_of_singles:
         blocks.append({"iterations": 1, "steps": run_of_singles})
 
-    return {
+    out = {
         "schema": SCHEMA,
-        "activity": "running",
-        "location": spec.location,
+        "activity": spec.activity,
+        "location": location_of(spec),
         "display_name": spec.name,
         "warmup": warmup,
         "blocks": blocks,
         "cooldown": cooldown,
         "estimated_seconds": (spec.estimated_minutes or 45) * 60,
     }
+    if spec.activity == "swimming":
+        # WorkoutKit wants indoor | outdoor; pool vs open water rides alongside.
+        out["swimming_location"] = out["location"]
+        out["location"] = "outdoor" if out["location"] == "open_water" else "indoor"
+    return out
 
 
 def compile_strength(spec: StrengthSpec) -> dict:
@@ -168,7 +180,8 @@ def compile_any(spec) -> dict:
 
 
 def sport_of(spec) -> str:
-    return "strength" if isinstance(spec, StrengthSpec) else "running"
+    """'strength', or the workout's activity ('running', 'cycling', ...)."""
+    return "strength" if isinstance(spec, StrengthSpec) else spec.activity
 
 
 def parse_spec(raw) -> WorkoutSpec | StrengthSpec:

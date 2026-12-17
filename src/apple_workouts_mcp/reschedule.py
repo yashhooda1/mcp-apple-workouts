@@ -110,10 +110,11 @@ def brief(w: dict) -> dict:
 
 
 def _doubled_days(workouts: Iterable[dict], dates: set[str]) -> list[dict]:
-    """Days in `dates` that now hold more than one run (strength alongside is normal)."""
+    """Days in `dates` that now hold more than one run (strength or cross-training
+    alongside is normal)."""
     runs = defaultdict(list)
     for w in workouts:
-        if w["date"] in dates and w["sport"] != "strength":
+        if w["date"] in dates and w["sport"] == "running":
             runs[w["date"]].append(w["name"])
     return [{"date": d, "runs": names} for d, names in sorted(runs.items()) if len(names) > 1]
 
